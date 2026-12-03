@@ -234,12 +234,40 @@ jobs:
             test-results/
           retention-days: 7
 
+  github-release:
+    name: create GitHub release
+    # Every tag gets a GitHub release (pre-release tags like v1.0.0-rc.1 are marked as such).
+    # Notes group the commits since the previous tag by type (Build/Scripts/release-notes.sh).
+    # Runs after the full test matrix.
+    if: github.ref_type == 'tag'
+    needs: [lint, unit, functional, js, e2e-local, e2e-imgproxy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Create release
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists"; exit 0
+          fi
+          Build/Scripts/release-notes.sh "$TAG" > release-notes.md
+          PRERELEASE=""
+          if [[ "$TAG" == *-* ]]; then PRERELEASE="--prerelease"; fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release-notes.md $PRERELEASE
+
   ter-release:
     name: publish to TER
     # Stable tags only (v1.0.0). Pre-release tags like v1.0.0-rc.1 go to Packagist/GitHub
-    # only — TER rejects non-numeric x.y.z versions. Runs after the full test matrix.
+    # only — TER rejects non-numeric x.y.z versions. Runs after the GitHub release exists, so the
+    # release link in the TER upload comment resolves.
     if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
-    needs: [lint, unit, functional, js, e2e-local, e2e-imgproxy]
+    needs: [github-release]
     runs-on: ubuntu-latest
     env:
       TYPO3_EXTENSION_KEY: imaginator
