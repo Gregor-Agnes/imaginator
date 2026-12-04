@@ -91,12 +91,18 @@ Declare the ViewHelper namespace once per template and call `<i:image>`:
 ### The `<picture>` and its JPEG fallback
 
 Every rendered image — even a single-ratio one — is a `<picture>`: one `<source type="image/avif">`
-(or `webp`) per breakpoint, plus a trailing `<img>` that is **always JPEG**, regardless of the
-configured `format`. A browser that supports the modern format picks the matching `<source>`; one
-that supports neither AVIF/WebP nor `<picture>`/`<source type>` negotiation falls through to the
-`<img>` and still gets a correctly-sized, working image — it just loses per-breakpoint art direction
-(an `<img>` has no `media`, so it can only ever carry one breakpoint's geometry). JPEG quality is
-configured separately via `quality.jpg` (see *Configuration* below).
+(or `webp`) per breakpoint, each with its own width-ladder `srcset`, plus a trailing `<img>` that is
+**always JPEG**, regardless of the configured `format`. A browser that supports the modern format
+picks the matching `<source>`; one that supports neither AVIF/WebP nor `<picture>`/`<source type>`
+negotiation falls through to the `<img>` and still gets a correctly-sized, working image — it just
+loses per-breakpoint art direction (an `<img>` has no `media`, so it can only ever carry one
+breakpoint's geometry) **and** the width ladder: the `<img>` fallback is a **single, largest-rung
+JPEG**, not a laddered `srcset`. That fallback path is only ever hit by browsers without AVIF/WebP
+(or `<picture>`) support — a small and unpredictable slice of traffic — so shipping a full ladder
+for it would just multiply materialized variants (processing + disk) for images that rarely get
+requested; one (occasionally over-sized on a small legacy viewport, but always sharp) JPEG per
+image is the cheaper trade. JPEG quality is configured separately via `quality.jpg` (see
+*Configuration* below).
 
 ### Priority / LCP images
 
