@@ -14,14 +14,23 @@ use Schliesser\Imaginator\Ladder\Rung;
 
 /**
  * Builds the responsive markup. Processor-agnostic: the same HTML is emitted regardless of who
- * produces the pixels — it only asks the processor for each candidate URL. A single breakpoint
- * yields an `<img>` with a width ladder + sizes="auto"; width/height come from the largest rung
- * so there is zero CLS. Priority images drop lazy-loading for fetchpriority + an explicit sizes.
+ * produces the pixels — it only asks the processor for each candidate URL. Every image renders as
+ * a `<picture>`: one `<source type="image/{avif|webp}">` per breakpoint (width ladder +
+ * sizes="auto") plus a trailing universal JPEG `<img>` fallback, so a browser that supports
+ * neither the modern format nor `<picture>`/`<source type>` negotiation still gets a working
+ * image. width/height come from the largest rung so there is zero CLS. Priority images drop
+ * lazy-loading for fetchpriority + an explicit sizes.
  */
 final readonly class PictureRenderer
 {
     /** Highest density the DPR-capped `sizes` bands cover; denser screens reuse the last band. */
     private const MAX_SCALED_DPR = 4;
+
+    /**
+     * The `<img>` fallback format: decodable by every browser ever shipped, regardless of which
+     * modern format the `<source>`s above use. Not a `Settings::format` choice — always JPEG.
+     */
+    private const FALLBACK_FORMAT = 'jpg';
 
     public function __construct(private LadderFactory $ladderFactory) {}
 
@@ -46,7 +55,7 @@ final readonly class PictureRenderer
             $attrs = [
                 'rel' => 'preload',
                 'as' => 'image',
-                'imagesrcset' => $this->srcset($request, $rungs, $processor),
+                'imagesrcset' => $this->srcset($request, $rungs, $processor, $request->format, $request->quality),
                 'imagesizes' => $this->sizes($request, $breakpoint),
                 'type' => 'image/' . $request->format,
                 'fetchpriority' => 'high',
@@ -114,22 +123,17 @@ final readonly class PictureRenderer
 
     public function render(ImageRenderRequest $request, ImageProcessorInterface $processor): string
     {
-        if (count($request->breakpoints) > 1) {
-            return $this->renderPicture($request, $processor);
-        }
+        $default = $this->defaultBreakpoint($request);
+        // An empty breakpoint set (e.g. a ratio map that resolved to nothing) has no tier to loop
+        // over; fall back to the synthesised default so the modern <source> is never silently
+        // dropped (leaving only the JPEG fallback for every browser).
+        $breakpoints = $request->breakpoints !== [] ? $request->breakpoints : [$default];
 
-        return $this->renderImg($request, $this->defaultBreakpoint($request), $processor);
-    }
-
-    private function renderPicture(ImageRenderRequest $request, ImageProcessorInterface $processor): string
-    {
         $sources = '';
-        foreach ($request->breakpoints as $breakpoint) {
-            if ($breakpoint->media !== null) {
-                $sources .= $this->sourceTag($request, $breakpoint, $processor);
-            }
+        foreach ($breakpoints as $breakpoint) {
+            $sources .= $this->sourceTag($request, $breakpoint, $processor);
         }
-        $img = $this->renderImg($request, $this->defaultBreakpoint($request), $processor);
+        $img = $this->renderImg($request, $default, $processor);
 
         return '<picture>' . $sources . $img . '</picture>';
     }
@@ -139,26 +143,38 @@ final readonly class PictureRenderer
         $rungs = $this->rungs($breakpoint, $request);
         $largest = $rungs[array_key_last($rungs)];
 
+        $attrs = [];
+        if ($breakpoint->media !== null) {
+            $attrs['media'] = htmlspecialchars($breakpoint->media, ENT_QUOTES);
+        }
+        // Scoped to the modern format: a browser without AVIF/WebP support skips every <source>
+        // here (regardless of breakpoint) and falls through to the universal JPEG <img> below.
+        $attrs['type'] = 'image/' . $request->format;
+        $attrs['srcset'] = $this->srcset($request, $rungs, $processor, $request->format, $request->quality);
         // width/height per <source> so the browser sizes the box to the *selected* breakpoint's
         // ratio, not the <img>'s — without them an art-directed <picture> renders every source in
         // the <img>'s aspect ratio (the box never changes shape across breakpoints).
-        return '<source' . $this->attrs([
-            'media' => htmlspecialchars((string) $breakpoint->media, ENT_QUOTES),
-            'srcset' => $this->srcset($request, $rungs, $processor),
-            'sizes' => $this->sizes($request, $breakpoint),
-            'width' => (string) $largest->width,
-            'height' => (string) $largest->height,
-        ]) . '>';
+        $attrs['sizes'] = $this->sizes($request, $breakpoint);
+        $attrs['width'] = (string) $largest->width;
+        $attrs['height'] = (string) $largest->height;
+
+        return '<source' . $this->attrs($attrs) . '>';
     }
 
+    /**
+     * Always the universal JPEG fallback (see {@see FALLBACK_FORMAT}), geometrically identical to
+     * the default breakpoint's `<source>` — only the format/quality differ, so a non-`<picture>`-aware
+     * browser (or one lacking AVIF/WebP) still gets the right-sized image, just not art-direction
+     * (an `<img>` has no `media`, so it can only ever carry one breakpoint's geometry).
+     */
     private function renderImg(ImageRenderRequest $request, BreakpointRatio $breakpoint, ImageProcessorInterface $processor): string
     {
         $rungs = $this->rungs($breakpoint, $request);
         $largest = $rungs[array_key_last($rungs)];
 
         $attrs = [
-            'src' => $processor->buildUrl($this->variant($request, $largest)),
-            'srcset' => $this->srcset($request, $rungs, $processor),
+            'src' => $processor->buildUrl($this->variant($request, $largest, self::FALLBACK_FORMAT, $request->fallbackQuality)),
+            'srcset' => $this->srcset($request, $rungs, $processor, self::FALLBACK_FORMAT, $request->fallbackQuality),
             'sizes' => $this->sizes($request, $breakpoint),
             'width' => (string) $largest->width,
             'height' => (string) $largest->height,
@@ -209,11 +225,11 @@ final readonly class PictureRenderer
     }
 
     /** @param Rung[] $rungs */
-    private function srcset(ImageRenderRequest $request, array $rungs, ImageProcessorInterface $processor): string
+    private function srcset(ImageRenderRequest $request, array $rungs, ImageProcessorInterface $processor, string $format, int $quality): string
     {
         $candidates = [];
         foreach ($rungs as $rung) {
-            $candidates[] = $processor->buildUrl($this->variant($request, $rung)) . ' ' . $rung->width . 'w';
+            $candidates[] = $processor->buildUrl($this->variant($request, $rung, $format, $quality)) . ' ' . $rung->width . 'w';
         }
 
         return implode(', ', $candidates);
@@ -253,7 +269,7 @@ final readonly class PictureRenderer
         return (int) ceil($breakpoint->maxWidth * $dprCeiling);
     }
 
-    private function variant(ImageRenderRequest $request, Rung $rung): ImageVariant
+    private function variant(ImageRenderRequest $request, Rung $rung, string $format, int $quality): ImageVariant
     {
         return new ImageVariant(
             $request->isReference,
@@ -261,8 +277,8 @@ final readonly class PictureRenderer
             $request->cropVariant,
             $rung->width,
             $rung->height,
-            $request->format,
-            $request->quality,
+            $format,
+            $quality,
         );
     }
 
