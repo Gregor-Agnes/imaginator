@@ -170,6 +170,12 @@ final readonly class PictureRenderer
      * small and unpredictable slice of traffic, so a full ladder would just multiply materialized
      * variants (processing + disk) for a fallback that barely gets requested in practice. One
      * (over-sized on small, legacy viewports but always sharp) JPEG per image is the cheaper trade.
+     *
+     * Still carries `sizes` (no `srcset` to go with it): Chromium's native `sizes="auto"` support
+     * keys off the `<img>`'s own `sizes` value to decide whether to auto-size the whole `<picture>`,
+     * then applies the resolved width to whichever `<source>` the browser actually selects. Drop it
+     * here and every browser — not just the ones the autosizes.js polyfill targets — silently falls
+     * back to `100vw` on the `<source>`s too.
      */
     private function renderImg(ImageRenderRequest $request, BreakpointRatio $breakpoint, ImageProcessorInterface $processor): string
     {
@@ -178,6 +184,12 @@ final readonly class PictureRenderer
 
         $attrs = [
             'src' => $processor->buildUrl($this->variant($request, $largest, self::FALLBACK_FORMAT, $request->fallbackQuality)),
+            // No srcset here (see the class docblock) — but Chromium's native sizes="auto" support
+            // keys off the <img>'s own sizes value to decide whether to auto-size the *picture*,
+            // applying the computed width to whichever <source> ends up selected. Omitting it (as a
+            // prior refactor did) silently breaks native auto-sizing for every browser, not just the
+            // ones the autosizes.js polyfill targets.
+            'sizes' => $this->sizes($request, $breakpoint),
             'width' => (string) $largest->width,
             'height' => (string) $largest->height,
             'alt' => htmlspecialchars($request->alt, ENT_QUOTES),
