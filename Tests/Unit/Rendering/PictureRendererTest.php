@@ -41,7 +41,7 @@ final class PictureRendererTest extends TestCase
         };
     }
 
-    public function testSingleRatioRendersImgWithLadder(): void
+    public function testSingleRatioRendersPictureWithSourceAndJpgFallbackImg(): void
     {
         $request = new ImageRenderRequest(
             isReference: false,
@@ -55,9 +55,13 @@ final class PictureRendererTest extends TestCase
             alt: 'A hero',
         );
 
-        $expected = '<img src="/img/9/640x360.webp"'
-            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w"'
-            . ' sizes="auto" width="640" height="360" alt="A hero" loading="lazy" decoding="async">';
+        $expected = '<picture>'
+            . '<source type="image/webp"'
+            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w" sizes="auto" width="640" height="360">'
+            . '<img src="/img/9/640x360.jpg"'
+            . ' srcset="/img/9/320x180.jpg 320w, /img/9/640x360.jpg 640w"'
+            . ' sizes="auto" width="640" height="360" alt="A hero" loading="lazy" decoding="async">'
+            . '</picture>';
 
         self::assertSame($expected, $this->renderer()->render($request, $this->fakeProcessor()));
     }
@@ -80,10 +84,12 @@ final class PictureRendererTest extends TestCase
         );
 
         $expected = '<picture>'
-            . '<source media="(min-width:992px)"'
+            . '<source media="(min-width:992px)" type="image/webp"'
             . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w" sizes="auto" width="640" height="360">'
-            . '<img src="/img/9/640x480.webp"'
-            . ' srcset="/img/9/320x240.webp 320w, /img/9/640x480.webp 640w"'
+            . '<source type="image/webp"'
+            . ' srcset="/img/9/320x240.webp 320w, /img/9/640x480.webp 640w" sizes="auto" width="640" height="480">'
+            . '<img src="/img/9/640x480.jpg"'
+            . ' srcset="/img/9/320x240.jpg 320w, /img/9/640x480.jpg 640w"'
             . ' sizes="auto" width="640" height="480" alt="A hero" loading="lazy" decoding="async">'
             . '</picture>';
 
@@ -106,10 +112,14 @@ final class PictureRendererTest extends TestCase
             priority: true,
         );
 
-        $expected = '<img src="/img/9/640x360.webp"'
-            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w"'
+        $expected = '<picture>'
+            . '<source type="image/webp"'
+            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w" sizes="100vw" width="640" height="360">'
+            . '<img src="/img/9/640x360.jpg"'
+            . ' srcset="/img/9/320x180.jpg 320w, /img/9/640x360.jpg 640w"'
             . ' sizes="100vw" width="640" height="360" alt="A hero" class="lead"'
-            . ' fetchpriority="high" loading="eager" decoding="async">';
+            . ' fetchpriority="high" loading="eager" decoding="async">'
+            . '</picture>';
 
         self::assertSame($expected, $this->renderer()->render($request, $this->fakeProcessor()));
     }
@@ -130,9 +140,13 @@ final class PictureRendererTest extends TestCase
             alt: 'A hero',
         );
 
-        $expected = '<img src="/img/9/640x600.webp"'
-            . ' srcset="/img/9/320x600.webp 320w, /img/9/640x600.webp 640w"'
-            . ' sizes="auto" width="640" height="600" alt="A hero" loading="lazy" decoding="async">';
+        $expected = '<picture>'
+            . '<source type="image/webp"'
+            . ' srcset="/img/9/320x600.webp 320w, /img/9/640x600.webp 640w" sizes="auto" width="640" height="600">'
+            . '<img src="/img/9/640x600.jpg"'
+            . ' srcset="/img/9/320x600.jpg 320w, /img/9/640x600.jpg 640w"'
+            . ' sizes="auto" width="640" height="600" alt="A hero" loading="lazy" decoding="async">'
+            . '</picture>';
 
         self::assertSame($expected, $this->renderer()->render($request, $this->fakeProcessor()));
     }
@@ -156,21 +170,23 @@ final class PictureRendererTest extends TestCase
         );
 
         $expected = '<picture>'
-            . '<source media="(min-width:992px)"'
+            . '<source media="(min-width:992px)" type="image/webp"'
             . ' srcset="/img/9/320x600.webp 320w, /img/9/640x600.webp 640w" sizes="auto" width="640" height="600">'
-            . '<img src="/img/9/640x360.webp"'
-            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w"'
+            . '<source type="image/webp"'
+            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w" sizes="auto" width="640" height="360">'
+            . '<img src="/img/9/640x360.jpg"'
+            . ' srcset="/img/9/320x180.jpg 320w, /img/9/640x360.jpg 640w"'
             . ' sizes="auto" width="640" height="360" alt="A hero" loading="lazy" decoding="async">'
             . '</picture>';
 
         self::assertSame($expected, $this->renderer()->render($request, $this->fakeProcessor()));
     }
 
-    public function testResolutionGatedFixedHeightTiersEmitMediaScopedSourcesInTheSingleFormat(): void
+    public function testResolutionGatedFixedHeightTiersEmitMediaScopedSourcesWithTypeAndJpgFallback(): void
     {
         // Pre-expanded DPR tiers: the gated 2x tier becomes a media-scoped <source> (the 1x <img>
-        // cannot satisfy a high-DPR request), the 1x base stays the <img>. Single format throughout —
-        // no <source type=…> stacking, the source carries no `type` attribute.
+        // cannot satisfy a high-DPR request), the 1x base gets its own <source> too and stays the
+        // <img> — but the <img> is always the universal JPEG fallback, never the modern format.
         $request = new ImageRenderRequest(
             isReference: false,
             uid: 9,
@@ -187,10 +203,12 @@ final class PictureRendererTest extends TestCase
         );
 
         $expected = '<picture>'
-            . '<source media="(min-resolution:1.5dppx)"'
+            . '<source media="(min-resolution:1.5dppx)" type="image/avif"'
             . ' srcset="/img/9/320x1200.avif 320w, /img/9/640x1200.avif 640w" sizes="auto" width="640" height="1200">'
-            . '<img src="/img/9/640x600.avif"'
-            . ' srcset="/img/9/320x600.avif 320w, /img/9/640x600.avif 640w"'
+            . '<source type="image/avif"'
+            . ' srcset="/img/9/320x600.avif 320w, /img/9/640x600.avif 640w" sizes="auto" width="640" height="600">'
+            . '<img src="/img/9/640x600.jpg"'
+            . ' srcset="/img/9/320x600.jpg 320w, /img/9/640x600.jpg 640w"'
             . ' sizes="auto" width="640" height="600" alt="A hero" loading="lazy" decoding="async">'
             . '</picture>';
 
@@ -262,10 +280,14 @@ final class PictureRendererTest extends TestCase
             title: 'Tom & "Jerry"',
         );
 
-        $expected = '<img src="/img/9/640x360.webp"'
-            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w"'
+        $expected = '<picture>'
+            . '<source type="image/webp"'
+            . ' srcset="/img/9/320x180.webp 320w, /img/9/640x360.webp 640w" sizes="auto" width="640" height="360">'
+            . '<img src="/img/9/640x360.jpg"'
+            . ' srcset="/img/9/320x180.jpg 320w, /img/9/640x360.jpg 640w"'
             . ' sizes="auto" width="640" height="360" alt="A hero" class="lead"'
-            . ' title="Tom &amp; &quot;Jerry&quot;" loading="lazy" decoding="async">';
+            . ' title="Tom &amp; &quot;Jerry&quot;" loading="lazy" decoding="async">'
+            . '</picture>';
 
         self::assertSame($expected, $this->renderer()->render($request, $this->fakeProcessor()));
     }
@@ -324,10 +346,14 @@ final class PictureRendererTest extends TestCase
             alt: 'A hero',
         );
 
-        // No art-direction (a single synthesised tier) -> a bare <img>, no <picture> shell.
-        $expected = '<img src="/img/9/640x640.avif"'
-            . ' srcset="/img/9/320x320.avif 320w, /img/9/640x640.avif 640w"'
-            . ' sizes="auto" width="640" height="640" alt="A hero" loading="lazy" decoding="async">';
+        // No art-direction (a single synthesised tier) -> one <source> plus the JPEG <img> fallback.
+        $expected = '<picture>'
+            . '<source type="image/avif"'
+            . ' srcset="/img/9/320x320.avif 320w, /img/9/640x640.avif 640w" sizes="auto" width="640" height="640">'
+            . '<img src="/img/9/640x640.jpg"'
+            . ' srcset="/img/9/320x320.jpg 320w, /img/9/640x640.jpg 640w"'
+            . ' sizes="auto" width="640" height="640" alt="A hero" loading="lazy" decoding="async">'
+            . '</picture>';
 
         self::assertSame($expected, $this->renderer()->render($request, $this->fakeProcessor()));
     }
