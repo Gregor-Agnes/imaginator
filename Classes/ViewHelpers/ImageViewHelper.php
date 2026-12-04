@@ -149,6 +149,7 @@ final class ImageViewHelper extends AbstractViewHelper
             lqipClass: $this->registerLqip($this->lqipFactory->get($settings->lqip)->generate($original)),
             title: $this->arguments['title'] !== null ? (string) $this->arguments['title'] : null,
             dprCap: $settings->dprCap,
+            fallbackQuality: $settings->qualities['jpg'] ?? 80,
         );
 
         // Priority/LCP images get a <head> preload so the request is discoverable immediately.
