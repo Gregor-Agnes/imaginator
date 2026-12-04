@@ -16,10 +16,11 @@ use Schliesser\Imaginator\Ladder\Rung;
  * Builds the responsive markup. Processor-agnostic: the same HTML is emitted regardless of who
  * produces the pixels — it only asks the processor for each candidate URL. Every image renders as
  * a `<picture>`: one `<source type="image/{avif|webp}">` per breakpoint (width ladder +
- * sizes="auto") plus a trailing universal JPEG `<img>` fallback, so a browser that supports
- * neither the modern format nor `<picture>`/`<source type>` negotiation still gets a working
- * image. width/height come from the largest rung so there is zero CLS. Priority images drop
- * lazy-loading for fetchpriority + an explicit sizes.
+ * sizes="auto") plus a trailing `<img>` that is a single, non-laddered JPEG fallback, so a browser
+ * that supports neither the modern format nor `<picture>`/`<source type>` negotiation still gets a
+ * working image without multiplying materialized variants for a rarely-hit code path. width/height
+ * come from the largest rung so there is zero CLS. Priority images drop lazy-loading for
+ * fetchpriority + an explicit sizes.
  */
 final readonly class PictureRenderer
 {
@@ -28,7 +29,8 @@ final readonly class PictureRenderer
 
     /**
      * The `<img>` fallback format: decodable by every browser ever shipped, regardless of which
-     * modern format the `<source>`s above use. Not a `Settings::format` choice — always JPEG.
+     * modern format the `<source>`s above use. Not a `Settings::format` choice — always JPEG, and
+     * always a single (largest) size rather than a width ladder (see {@see renderImg()}).
      */
     private const FALLBACK_FORMAT = 'jpg';
 
@@ -162,10 +164,12 @@ final readonly class PictureRenderer
     }
 
     /**
-     * Always the universal JPEG fallback (see {@see FALLBACK_FORMAT}), geometrically identical to
-     * the default breakpoint's `<source>` — only the format/quality differ, so a non-`<picture>`-aware
-     * browser (or one lacking AVIF/WebP) still gets the right-sized image, just not art-direction
-     * (an `<img>` has no `media`, so it can only ever carry one breakpoint's geometry).
+     * Always the universal JPEG fallback (see {@see FALLBACK_FORMAT}), geometrically bounded by the
+     * default breakpoint's largest rung — only a single size, deliberately not a width ladder: this
+     * path is only hit by browsers without AVIF/WebP (or `<picture>`/`<source type>`) support, a
+     * small and unpredictable slice of traffic, so a full ladder would just multiply materialized
+     * variants (processing + disk) for a fallback that barely gets requested in practice. One
+     * (over-sized on small, legacy viewports but always sharp) JPEG per image is the cheaper trade.
      */
     private function renderImg(ImageRenderRequest $request, BreakpointRatio $breakpoint, ImageProcessorInterface $processor): string
     {
@@ -174,8 +178,6 @@ final readonly class PictureRenderer
 
         $attrs = [
             'src' => $processor->buildUrl($this->variant($request, $largest, self::FALLBACK_FORMAT, $request->fallbackQuality)),
-            'srcset' => $this->srcset($request, $rungs, $processor, self::FALLBACK_FORMAT, $request->fallbackQuality),
-            'sizes' => $this->sizes($request, $breakpoint),
             'width' => (string) $largest->width,
             'height' => (string) $largest->height,
             'alt' => htmlspecialchars($request->alt, ENT_QUOTES),
